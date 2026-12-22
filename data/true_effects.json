@@ -1,0 +1,38 @@
+{
+  "branch_base": {
+    "City Centre": 420,
+    "Harbour": 380,
+    "Northgate": 340,
+    "Riverside": 300,
+    "Old Town": 280,
+    "Parkside": 260,
+    "Westfield": 240,
+    "Hillview": 200,
+    "Lakeside": 170,
+    "Meadow": 140
+  },
+  "effects": {
+    "day_of_week": {
+      "Mon": 0.0,
+      "Tue": -0.12,
+      "Wed": -0.15,
+      "Thu": -0.1,
+      "Fri": -0.05,
+      "Sat": -0.4,
+      "Sun": -0.55
+    },
+    "payday_week": 0.18,
+    "public_holiday": -0.6,
+    "summer": -0.15,
+    "december": 0.1,
+    "trend_per_year": -0.08,
+    "noise_sd": 0.06
+  },
+  "holidays": [
+    "01-01",
+    "05-01",
+    "08-15",
+    "12-02",
+    "12-25"
+  ]
+}
