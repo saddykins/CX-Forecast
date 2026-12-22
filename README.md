@@ -1,119 +1,170 @@
 # CX Forecast
 
-### 📊 [View the Tableau dashboard →](https://public.tableau.com/app/profile/sadia7899/viz/CXForecast/BranchForecast)
+**How many customers will walk into each branch next week?** This project answers that, every Monday, for 67 bank branches.
+
+### 📊 [See the Tableau dashboard →](https://public.tableau.com/app/profile/sadia7899/viz/CXForecast/BranchForecast)
 
 [![CX Forecast Tableau dashboard: last week's accuracy, the next 4 weeks of customer volume, and where the forecast misses most](images/tableau_dashboard.png)](https://public.tableau.com/app/profile/sadia7899/viz/CXForecast/BranchForecast)
 
-The dashboard covers the 67-branch production pipeline ([how it works](#running-it-in-production), [how the workbook is built](tableau/README.md)).
-The notebooks explain the method step by step on a smaller 10-branch dataset.
+## Why bother?
 
-A rolling forecast of daily customer visits for 10 bank branches. It uses **multiple linear regression** on the calendar
-(day of week, payday, holidays, season and trend), is tested by replaying history week by week with every forecast saved to a
-forecast log, and is turned into a day-by-day staffing plan.
+- Too few staff = long queues and unhappy customers.
+- Too many staff = money spent on people waiting for customers.
+- Know the crowd in advance, staff for it. That's it.
 
-A companion to [CX Pulse](https://github.com/saddykins/CX-Pulse) (what drives customer satisfaction) and CX Momentum, using the same 10 branches.
-The dataset is synthetic, with the true effects planted so every result can be checked.
+## The idea in one line
 
-## The three parts
+**Branch visits follow the calendar.** Mondays are busy, payday is busier, Ramadan is quieter, holidays are closed.
+Learn how much each of those moves the numbers, then apply it to the weeks ahead.
 
-| Part | Question | How regression helps | Notebook |
-|---|---|---|---|
-| 1 | What drives branch volume? | Measures how many visits each part of the calendar adds or removes | [01_what_drives_volume.ipynb](notebooks/01_what_drives_volume.ipynb) |
-| 2 | How accurate is a rolling forecast? | Refits every week and forecasts 4 weeks ahead; saves all 260 forecasts to a log and measures WAPE, forecast value added, a horizon × origin grid, error over time and revision stability | [02_rolling_forecast.ipynb](notebooks/02_rolling_forecast.ipynb) |
-| 3 | What does next month look like, and how many staff are needed? | Forecasts November 2026 with an 80% likely range and converts it into staff | [03_forecast_and_staffing.ipynb](notebooks/03_forecast_and_staffing.ipynb) |
+No crystal ball. Just regression. 🔮➡️📈
 
-Every notebook is written in plain English: what each step does, the code, what you see, and what it means for the bank.
+## How it works (no jargon)
+
+1. **Learn the pattern:** look back at 2 years of visits and work out what each day type adds or takes away.
+   - e.g. "Ramadan days get 35% fewer customers"
+2. **Save the recipe:** store those numbers in a table, once.
+3. **Forecast every Monday:** apply the recipe to the next 4 weeks. No need to re-read 2 years of data each time.
+4. **Check the score:** when the real numbers come in, compare them with what we said. Every forecast is kept, so nothing gets swept under the rug.
+
+## How it works (with jargon)
+
+- **Model:** multiple linear regression (OLS), one per branch
+- **Inputs:** day of week, payday, Ramadan, first day back after a holiday, summer, trend
+- **Accuracy measure:** % off = total miss ÷ total actual customers (WAPE)
+- **Likely range:** 80% of days should land inside it
+- **Production:** two PySpark jobs writing Hive tables (details [below](#running-it-in-production))
 
 ## Results
 
-| | |
+| What | Number |
 |---|---|
-| Daily ups and downs explained by the calendar | 94% (City Centre; 93–94% at every branch) |
-| Biggest effects | Sunday −55% and Saturday −40% vs Monday, public holiday −58%, payday week +19%, trend −8% a year |
-| Rolling forecast error (WAPE), 1–4 weeks ahead | **8.3%** of visits |
-| "Same as last week" benchmark | 21.2% (forecast value added: −12.9 points) |
-| Share of that gain from payday, holidays and season | 8.8 of the 12.9 points |
-| Forecast stability | Same accuracy 1 to 4 weeks ahead; weekly revisions move a day's forecast by 0.4 visits; no drift over 6 months |
-| Weakness found by the forecast log | Public holidays on a weekend were under-forecast by up to 18%; fixed in the production job with a minimum-visits floor |
-| Forecast-based rota vs staffing every day for the busiest day | 28% fewer staff-days |
+| Forecast off by, per day | **10%** |
+| Forecast off by, per week | **5%** |
+| Weekly runs from one training | 51, including a Ramadan it had only seen once |
+| Effects the model found vs the ones planted | all of them, spot on (see [Is the data real?](#is-the-data-real)) |
+| A brand-new branch, after 2 weeks | 0.7% off |
 
-## Dataset
+## What's on the dashboard
 
-`data/branch_visits.csv`: one row per branch per day, 1 January 2024 to 31 October 2026 (10,350 rows).
-
-| Column | Description |
+| Part | What it tells you |
 |---|---|
-| `date`, `branch` | Day and branch (same 10 branches as CX Pulse) |
-| `day_of_week` | Mon to Sun |
-| `payday_week` | 1 from the 25th of the month onwards |
-| `public_holiday` | 1 on a public holiday |
-| `summer`, `december` | 1 in July–August / December |
-| `years_since_start` | Time since 1 January 2024, in years (captures the trend) |
-| `visits` | Customer visits that day |
+| Top line | Last week's miss and next week's customers, in one sentence |
+| 5 score cards | % off, days outside the likely range, customers last week, next week, next 4 weeks |
+| Calendar strip | Last week's actual vs forecast, then the next 4 weeks. Gold = Ramadan, grey = closed |
+| Next week by branch | Heatmap of the 12 busiest branches, day by day |
+| % off by region | One small chart per region, with the whole network as a dashed line |
+| Furthest off | The branches the model finds hardest, last 12 weeks |
 
-`data/forecast_log.csv` is the forecast memory written by notebook 02: one row per forecast run (`run_date`), target day, branch and
-`weeks_ahead`, with the `actual` and four methods' forecasts (same as last week, average of last 4 weeks, basic regression, full regression).
+More on how it's built: [tableau/README.md](tableau/README.md)
 
-`data/true_effects.json` holds the planted recipe: each effect as a share of the branch's normal Monday volume.
+## Is the data real?
+
+**No.** It's synthetic, on purpose.
+
+- Real bank data stays at the bank.
+- The fake data has the answers planted in it (e.g. "Ramadan = −35%"), so you can check the model finds them. It does.
+- It copies the real shape: one row per day × branch × job type (Teller, CSA, PBA), with volume, wait times, SLA and agents.
+- 67 branches, 4 regions, December 2024 to November 2026.
+- Open Monday to Friday, 9:00–18:00. Ramadan hours 9:30–13:30. Closed weekends and public holidays.
+- Ramadan and holiday dates for 2024–2026 are the official UAE ones. 2027 dates are estimates until announced.
+
+| Planted effect | Size |
+|---|---|
+| Ramadan | −35% |
+| Friday | −18% |
+| Payday week | +18% |
+| First day back after Eid or National Day | +25% |
+| Summer | −15% |
+| Trend | −6% a year |
 
 ## Running it in production
 
-The production pipeline works on the bank's data shape: one row per day × branch × job type (TELLER, CSA, PBA)
-with customer volume, wait times, SLA results and agents. It forecasts **each branch's total daily customer
-volume** for every open day in the next 4 weeks.
+Two jobs. One learns, one forecasts.
 
-[python/generate_branch_kpi.py](python/generate_branch_kpi.py) creates synthetic data in that shape for 67 branches
-in four regions, December 2024 to November 2026 (`data/kpi/branch_kpi.csv`, 100,701 rows), with the UAE calendar
-(`data/kpi/uae_calendar.csv`): open Monday to Friday 9:00–18:00, 9:30–13:30 in Ramadan, closed on weekends and
-public holidays. Wait times and % within SLA come from an Erlang C queue, so they move with volume, agents and
-opening hours. The volume recipe is planted in `data/kpi/true_effects.json`; the model recovers every effect exactly
-(Ramadan −35%, Friday −18%, payday +18%, first day back after Eid or National Day +25%, summer −15%, trend −6% a year).
-Ramadan and public holiday dates for 2024–2026 are the official UAE ones; 2027 dates are estimates until announced.
+### 1. Training: once, then only when needed
 
-Two PySpark jobs share the model code in [python/forecast_model.py](python/forecast_model.py).
+[python/train_model.py](python/train_model.py)
 
-**1. Training: once, then only when needed.** [python/train_model.py](python/train_model.py) is the only job that
-reads history, and only a **rolling 24 months** (the 24 months before `--as-of`). It adds up each branch's customer
-volume over job types, fits every branch (Monday level, Tuesday–Friday, payday, Ramadan, reopening, summer and trend,
-plus the day-to-day scatter and a floor) and saves the coefficients to `cx_forecast.model_params` as a new model version.
+- The **only** job that reads history, and only the last **24 months**.
+- Adds up each branch's customers across job types.
+- Fits one model per branch and saves the numbers to `cx_forecast.model_params`.
 
 ```bash
 spark-submit --py-files python/forecast_model.py python/train_model.py --as-of 2026-12-07                          # full training
-spark-submit --py-files python/forecast_model.py python/train_model.py --as-of 2026-12-07 --add-branch "Riverbend"  # new branch
+spark-submit --py-files python/forecast_model.py python/train_model.py --as-of 2026-12-07 --add-branch "Riverbend"  # add a new branch
 ```
 
-A full training is needed again only when % off stays above about 12% for a few weeks, when a new branch reaches a
-full year, or once a year to refresh the trend and the latest Ramadan. Trained once, the model stayed at 10% off per
-day (5% per week) over the following 51 weekly runs, including a Ramadan it had seen only once before.
+Retrain when:
+- % off stays above 12% for a few weeks
+- a new branch turns 1 year old
+- once a year, to catch the latest Ramadan and trend
 
-**2. Weekly forecast: every Monday.** [python/weekly_forecast_job.py](python/weekly_forecast_job.py) reads **no
-history**: only the latest `model_params` version and the calendar. It applies the coefficients to the open days of
-the next 4 weeks and adds one partition to the forecast log. Rerunning a Monday replaces that partition.
+### 2. Weekly forecast: every Monday
+
+[python/weekly_forecast_job.py](python/weekly_forecast_job.py)
+
+- Reads **no history**. Just the saved model and the calendar.
+- Forecasts every open day in the next 4 weeks.
+- Adds that Monday's forecasts to the log. Rerun a Monday and it replaces them, no duplicates.
 
 ```bash
 spark-submit --py-files python/forecast_model.py python/weekly_forecast_job.py --run-date 2026-12-07
 ```
 
-| Hive object | Grain (one row per…) | |
+### The tables
+
+| Table | One row per | What it's for |
 |---|---|---|
-| `cx_forecast.branch_kpi` | date × branch × job type | the bank's KPI table, read by the training job only |
-| `cx_forecast.calendar` | day: `is_open`, `is_ramadan`, `holiday_name` | input, must run at least 4 weeks ahead |
-| `cx_forecast.model_params` | model version × branch | written by the training job |
-| `cx_forecast.forecast_log` | run date × open day × branch | written by the weekly job (incl. `model_type`, `model_version`) |
-| `cx_forecast.v_forecast_vs_actual` | same as the log, plus region, actual customer volume and an `outside_range` flag, for runs from the **last 12 months** (rolling) | view the dashboard reads |
+| `cx_forecast.branch_kpi` | day × branch × job type | The bank's KPI data. Only training reads it |
+| `cx_forecast.calendar` | day | Open or closed, Ramadan or not, holiday name. Must cover 4 weeks ahead |
+| `cx_forecast.model_params` | model version × branch | The saved recipe |
+| `cx_forecast.forecast_log` | run date × day × branch | Every forecast ever made |
+| `cx_forecast.v_forecast_vs_actual` | same as the log | Forecast + what actually happened, last 12 months. The dashboard reads this |
 
-**New branches.** A branch under a year old hasn't seen a Ramadan or a summer, so `--add-branch` gives it the
-**network pattern** (one regression on all established branches, each scaled to its own level) applied to its own
-level from its first days, as a new model version that leaves every other branch unchanged. Tested with a made-up
-branch: 6% off the true expected volume after 3 open days, 0.7% after 2 weeks.
+### New branches
 
-**Accuracy alarm.** The weekly job reads no actuals, so accuracy is watched from the view, for example a scheduled
-query on `SUM(abs_miss) / SUM(actual)` for last week's `weeks_ahead = 1` rows, alerting above 12%.
+- A new branch hasn't lived through a Ramadan or a summer yet, so it can't learn its own pattern.
+- Fix: borrow the **network's pattern** and scale it to the new branch's size.
+- Other branches aren't touched.
+- Tested on a made-up branch: 6% off after 3 days, 0.7% after 2 weeks.
 
-[python/test_forecast_model.py](python/test_forecast_model.py) tests the model code (8 tests).
-`data/sample_tables/` holds sample `model_params` and view outputs, built by
-[python/make_sample_tables.py](python/make_sample_tables.py): trained once on 8 December 2025, then every Monday to
-30 November 2026 forecast from the saved coefficients.
+### Accuracy alarm
+
+- The Monday job doesn't look at actuals, so keep an eye on accuracy from the view.
+- e.g. a scheduled query on last week's `SUM(abs_miss) / SUM(actual)`, alert above 12%.
+
+## The notebooks: the method, step by step
+
+Same method on a smaller, simpler dataset (10 branches), written in plain English.
+
+| # | Question | Notebook |
+|---|---|---|
+| 1 | What drives branch visits? | [01_what_drives_volume.ipynb](notebooks/01_what_drives_volume.ipynb) |
+| 2 | Does the forecast actually hold up, week after week? | [02_rolling_forecast.ipynb](notebooks/02_rolling_forecast.ipynb) |
+| 3 | What does next month look like, and how many staff do we need? | [03_forecast_and_staffing.ipynb](notebooks/03_forecast_and_staffing.ipynb) |
+
+What they found:
+- The calendar explains **94%** of the daily ups and downs.
+- The forecast is **8.3%** off, against **21.2%** for "same as last week". Way better than guessing.
+- Just as good 4 weeks out as 1 week out.
+- Weekend holidays were under-forecast by up to 18%. Fixed in production with a minimum-visits floor.
+- Staffing to the forecast instead of the busiest day = **28% fewer staff-days**.
+
+## What's in the folder
+
+| Path | What |
+|---|---|
+| `python/forecast_model.py` | The model code both jobs share |
+| `python/train_model.py`, `python/weekly_forecast_job.py` | The two production jobs |
+| `python/test_forecast_model.py` | 8 tests that check the model finds the planted effects |
+| `python/generate_branch_kpi.py` | Makes the 67-branch synthetic data |
+| `python/make_sample_tables.py` | Makes sample outputs: trained once on 8 Dec 2025, then forecast every Monday to 30 Nov 2026 |
+| `python/01_generate_visits.py` | Makes the 10-branch data for the notebooks |
+| `data/kpi/` | 67-branch data, UAE calendar, planted effects |
+| `data/sample_tables/` | Sample `model_params` and `v_forecast_vs_actual` |
+| `data/` (top level) | 10-branch data and forecast log for the notebooks |
+| `tableau/` | The dashboard workbook |
 
 ## Run it
 
@@ -121,6 +172,8 @@ query on `SUM(abs_miss) / SUM(actual)` for last week's `weeks_ahead = 1` rows, a
 cd CX-Forecast
 python3 -m venv .venv
 .venv/bin/pip install pandas numpy statsmodels matplotlib seaborn jupyter nbformat nbconvert
-.venv/bin/python python/01_generate_visits.py   # regenerate the data (optional)
-.venv/bin/jupyter lab notebooks/
+.venv/bin/python python/test_forecast_model.py   # run the tests
+.venv/bin/jupyter lab notebooks/                 # open the notebooks
 ```
+
+Part of a series with [CX Pulse](https://github.com/saddykins/CX-Pulse) (what drives customer satisfaction) and CX Momentum.

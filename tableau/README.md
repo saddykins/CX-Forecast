@@ -1,62 +1,71 @@
-# Branch Forecast dashboard in Tableau
+# The Tableau dashboard
 
-**[View it on Tableau Public](https://public.tableau.com/app/profile/sadia7899/viz/CXForecast/BranchForecast)**
+**[See it on Tableau Public →](https://public.tableau.com/app/profile/sadia7899/viz/CXForecast/BranchForecast)**
 
 ![CX Forecast dashboard](../images/tableau_dashboard.png)
 
-`Branch Forecast edit.twbx` is the finished CX Forecast dashboard: one 16:9 dashboard (1600 × 900, Tableau's PowerPoint size) that shows last week's accuracy, the next 4 weeks of customer volume and where the forecast misses most. Open it in Tableau Desktop or Tableau Public. The data is packaged inside the file.
+- **File:** `Branch Forecast edit.twbx`. The data is packed inside, so it opens on its own.
+- **Size:** 1600 × 900, the same shape as a PowerPoint slide.
+- **Opens in:** Tableau Desktop or Tableau Public.
 
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│ CX Forecast                                         [Run] [Region] [Branch]│
-│ Last week the forecast was 9.8% off. Next week: 22,266 customers ...     │
-├──────────┬──────────┬──────────┬──────────┬──────────────────────────────┤
-│ % off    │ Outside  │ Customers│ Next week│ Next 4 weeks                 │
-├──────────┴──────────┴──────────┴──────────┴──────────────────────────────┤
-│ Calendar strip: last week's actual vs its forecast, the next 4 weeks,    │
-│ Ramadan shaded gold, weekends and public holidays shaded grey            │
-├────────────────────────┬─────────────────────────┬───────────────────────┤
-│ Next week by branch    │ % off by region         │ Furthest off,         │
-│ (teal heatmap)         │ (4 panels + network)    │ last 12 weeks (claret)│
-└────────────────────────┴─────────────────────────┴───────────────────────┘
-```
+## How to read it
 
-## How it is built
+| Part | What it tells you |
+|---|---|
+| Top line | Last week's miss and next week's customers, in one sentence |
+| Score cards | Each has a ▲ or ▼ vs the week before. Teal = good news, claret = bad news |
+| Calendar strip | Black = what happened. Light teal = what we forecast for it. Dark teal = the next 4 weeks, with the likely range around it |
+| Gold / grey bars | Gold = Ramadan. Grey = closed (weekend or holiday, name on top) |
+| Next week by branch | Darker = busier |
+| % off by region | Lower = better. Teal line = the region, dashed line = all branches |
+| Furthest off | Darker claret = further off. The second number is how often the real count landed outside the likely range |
 
-**One flat table.** The workbook's data is a single Tableau extract, made from [`v_forecast_vs_actual.csv`](../data/sample_tables/v_forecast_vs_actual.csv) and [`uae_calendar.csv`](../data/kpi/uae_calendar.csv), with two kinds of row:
+Pick a **Run date**, **Region** or **Branch** at the top and everything updates.
 
-| `row_type` | Rows | What they carry |
-|---|---|---|
-| `forecast` | every row of `v_forecast_vs_actual` | run date, day, branch, region, forecast, likely range, actual, miss |
-| `calendar` | one per day, open or closed | `is_open`, `is_ramadan`, the holiday name on its first day |
+## How it's built
 
-The calendar rows are what let the strip show weekends, Eid and National Day as grey gaps, and shade Ramadan. They have no branch and never count in a figure.
+### One table, two kinds of row
 
-**Parameters, not filters.** Run date, Region and Branch are parameters. Every figure is a calculated field such as:
+| `row_type` | What's in it |
+|---|---|
+| `forecast` | Every row of [`v_forecast_vs_actual.csv`](../data/sample_tables/v_forecast_vs_actual.csv): forecast, likely range, actual, miss |
+| `calendar` | One row per day from [`uae_calendar.csv`](../data/kpi/uae_calendar.csv): open or closed, Ramadan or not, holiday name |
+
+- The calendar rows draw the grey and gold bars.
+- They have no branch, so they never sneak into a number.
+
+### Parameters, not filters
+
+- Run date, Region and Branch are **parameters**.
+- Why? A normal filter on branch would throw out the calendar rows too, and the closed days would vanish.
+- A parameter only changes the maths, so the calendar stays put.
+
+Every number is a calculated field, like these:
 
 ```
 // Is last week: the run a week earlier, forecasting 1 week ahead
 [In selection] AND [weeks_ahead] = 1 AND [run_date] = DATEADD('day', -7, [Run date])
 
-// % off last week: total miss over total actual, never an average of percentages
+// % off last week: total miss ÷ total actual. Never an average of percentages
 SUM(IF [Is last week] THEN [abs_miss] END) / SUM(IF [Is last week] THEN [actual] END)
 ```
 
-A normal filter on region or branch would also remove the calendar rows. A parameter only changes the calculations, so the closed days stay on the strip.
+### Teal or claret?
 
-**Change lines in two colours.** Each scoreboard figure has a *better* field and a *worse* field, for example `% off better` and `% off worse`. Only one of them has a value at a time. The *better* one is drawn in teal and the *worse* one in claret, so the line under each figure takes the right colour.
+- Each score card has two change fields, e.g. `% off better` and `% off worse`.
+- Only one of them has a value at a time.
+- `better` is coloured teal, `worse` is coloured claret. Whichever shows up brings its own colour.
 
-**The calendar strip** has two axes on one chart:
-- the lines: last week's actual, the forecast made the week before, the latest forecast and its likely range
-- see-through bars coloured by `Day type` (Ramadan or closed)
+### The calendar strip
 
-Lines break across closed days instead of joining over them. Each holiday's name sits above its first closed day.
+- Two charts stacked on one axis: the lines, and see-through bars behind them.
+- Lines break on closed days instead of joining across them. No customers, no line.
 
-## Check it
+## Check the numbers
 
-With **Run date** 30 Nov 2026, Region and Branch `All`, the dashboard shows:
+Set **Run date** to 30 Nov 2026, Region and Branch to `All`:
 
-| Figure | Value |
+| Card | Should say |
 |---|---|
 | % off last week | 9.8% |
 | Outside likely range | 25.4% |
@@ -64,16 +73,14 @@ With **Run date** 30 Nov 2026, Region and Branch `All`, the dashboard shows:
 | Next week | 22,266 over 3 open days (National Day closes 2 and 3 Dec) |
 | Next 4 weeks | 127,327 |
 
-Pick **9 Mar 2026** to see Ramadan shaded gold, the Eid al-Fitr gap and the rush on the first day back.
+Want to see Ramadan? Pick **9 Mar 2026**: gold days, the Eid gap, then the rush on the first day back.
 
-## Publish
+## Hooking it up to the real thing
 
-In Tableau Public: **File > Save to Tableau Public**.
+The real dashboard reads Hive instead of CSVs.
 
-## In production
-
-The production dashboard reads the Hive view `cx_forecast.v_forecast_vs_actual` and the table `cx_forecast.calendar`. To give it the same flat shape, union the two in a custom SQL data source:
-- forecast rows with `row_type = 'forecast'`
-- calendar rows with `row_type = 'calendar'` and the forecast columns null
-
-Then use **Data > Replace Data Source**: every calculated field keeps working. Schedule the extract to refresh after the Monday forecast job.
+1. Write a custom SQL data source that stacks:
+   - `cx_forecast.v_forecast_vs_actual` with `row_type = 'forecast'`
+   - `cx_forecast.calendar` with `row_type = 'calendar'` and the forecast columns empty
+2. **Data > Replace Data Source.** Every calculated field keeps working.
+3. Schedule the extract to refresh after the Monday forecast job.
